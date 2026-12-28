@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Manage</title>
+<link rel="stylesheet" href="/-/style.css">
+<script type="module" src="/-/admin.js"></script>
+<main>
+  <div class="bar"><h1>Manage <span id="title"></span></h1><span><a href="/-/">The network's page</a> <button id="out">Sign out</button></span></div>
+  <p id="how" class="dim"></p>
+  <p id="said" class="bad" role="alert"></p>
+  <section id="asking" hidden><h2>Waiting to join</h2><ul id="pending" class="rows"></ul></section>
+  <h2>Add a site</h2>
+  <form id="add" class="row"><input name="url" type="url" required placeholder="https://example.org/" aria-label="The site's address"><button class="first">Add</button></form>
+  <h2>Sites</h2><ul id="sites" class="rows"></ul>
+  <section id="away" hidden><h2>Blocked</h2><ul id="blocked" class="rows"></ul></section>
+</main>
+</html>

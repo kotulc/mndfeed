@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Network</title>
+<link rel="stylesheet" href="/-/style.css">
+<script type="module" src="/-/network.js"></script>
+<main>
+  <div class="bar"><h1 id="title"></h1><span><a id="explorer" hidden>Explore as a diagram</a></span></div>
+  <p id="description" class="dim"></p>
+  <div class="search"><input id="q" type="search" placeholder="Search every site" aria-label="Search every site" autocomplete="off"></div>
+  <p id="said" class="dim" role="status"></p>
+  <ul id="results" class="rows"></ul>
+  <div id="rest">
+    <h2>Sites</h2><ul id="sites" class="grid"></ul>
+    <section id="new" hidden><h2>What's new</h2><ul id="activity" class="rows"></ul></section>
+    <section id="drawn" hidden><h2>Charts</h2><ul id="charts" class="rows"></ul></section>
+    <section id="join" hidden>
+      <h2>Add your site</h2>
+      <p>For a site made with MndSite, put this line in its <code>mndsite.yaml</code> and publish it. It then asks to join by itself.</p>
+      <pre id="line"></pre>
+      <p>For any other site, put this on its first page, then send its address here.</p>
+      <pre id="link"></pre>
+      <form id="ask" class="row"><input name="url" type="url" required placeholder="https://example.org/" aria-label="Your site's address"><button>Ask to join</button></form>
+      <p id="asked" role="status"></p>
+    </section>
+  </div>
+</main>
+</html>
