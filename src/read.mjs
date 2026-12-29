@@ -1,5 +1,5 @@
 /** **A site as the index holds it**, read from what the site publishes. An mndsite site says who it is
- *  (`mnd.json`), its pages (`site-meta.json`) and their words (`search-index.json`). Any other site is
+ *  (`mnd.json`), its pages (`site-meta.json`), their words (`search-index.json`) and its system cards. Any other site is
  *  read from its sitemap, or from the links on its first page. What a site says is text of a known
  *  length or it is left out: nothing here is trusted. */
 import { readFile, realpath } from "node:fs/promises";
@@ -7,6 +7,7 @@ import { join, sep } from "node:path";
 import { is_web } from "./config.mjs";
 import { plain, read_html } from "./html.mjs";
 import { get } from "./net.mjs";
+import { system_of } from "./system.mjs";
 
 const PAGES = 5000;
 const CRAWL = 200;
@@ -98,9 +99,12 @@ export async function read_site(source) {
     icon ||= page?.icon && whole(base, page.icon, { rooted: false });
   }
   const repo = whole(base, own.repo, { own: false });
+  // The site's system cards, where it has them; a card's page is told from the file's own address
+  const cards = whole(base, own.system);
+  const system = cards ? system_of(await json(source, cards), (page) => whole(base, page, { rooted: false, from: cards })) : null;
   return {
     title: title || read.title, description: description || read.description || "", icon: icon || read.icon || "",
-    repo: repo ?? "", app: whole(base, own.app) ?? "", pages: read.pages,
+    repo: repo ?? "", app: whole(base, own.app) ?? "", system, pages: read.pages,
     charts: list(own.charts).slice(0, 200).flatMap((c) => {
       const url = whole(base, c?.url);
       return url ? [{ url, page: page_address(base, c.page) ?? base, title: str(c.title, 160) || "Untitled", text: str(c.text) }] : [];

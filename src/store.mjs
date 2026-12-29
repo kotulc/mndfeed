@@ -24,14 +24,17 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS charts (
     site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
     url TEXT NOT NULL, page TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, UNIQUE(site, url));
+  CREATE TABLE IF NOT EXISTS systems (site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, cards TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, count INTEGER NOT NULL, at INTEGER NOT NULL);
+    kind TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, count INTEGER NOT NULL, at INTEGER NOT NULL,
+    pages TEXT NOT NULL DEFAULT '');  -- the pages it counts, as a list
   CREATE INDEX IF NOT EXISTS events_at ON events(at);
   CREATE INDEX IF NOT EXISTS pages_date ON pages(date);
   CREATE VIRTUAL TABLE IF NOT EXISTS words USING fts5(title, summary, tags, body, tokenize = 'porter unicode61 remove_diacritics 2', prefix = '2 3');
   CREATE TRIGGER IF NOT EXISTS pages_gone AFTER DELETE ON pages BEGIN DELETE FROM words WHERE rowid = old.id; END;`;
 
+const DAY = 86400e3;
 const row_of = (s) => s && { ...s };
 const hash_of = (p) => createHash("sha256").update(JSON.stringify([p.title, p.summary, p.text, p.date, p.tags, p.links])).digest("base64url").slice(0, 22);
 const words_in = (q) => String(q).slice(0, 200).match(/[\p{L}\p{M}\p{N}]+/gu)?.slice(0, 10) ?? [];
@@ -40,6 +43,8 @@ export function open_store(file) {
   if (file !== ":memory:") mkdirSync(dirname(file), { recursive: true });
   const db = new DatabaseSync(file);
   db.exec(SCHEMA);
+  // An index made before events held their pages
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'pages'").get()) db.exec("ALTER TABLE events ADD COLUMN pages TEXT NOT NULL DEFAULT ''");
   const held = new Map();
   const sql = (text) => held.get(text) ?? held.set(text, db.prepare(text)).get(text);
   const all = (text, ...with_) => sql(text).all(...with_).map(row_of);
@@ -90,15 +95,27 @@ export function open_store(file) {
         for (const gone of had.values()) run("DELETE FROM pages WHERE id = ?", gone.id);
         run("DELETE FROM charts WHERE site = ?", site.id);
         for (const c of read.charts) run("INSERT OR IGNORE INTO charts VALUES (?, ?, ?, ?, ?)", site.id, c.url, c.page, c.title, c.text);
+        run("DELETE FROM systems WHERE site = ?", site.id);
+        if (read.system) run("INSERT INTO systems VALUES (?, ?)", site.id, JSON.stringify(read.system));
 
         const now = Date.now();
-        const tell = (kind, title, url, count) => run("INSERT INTO events (site, kind, title, url, count, at) VALUES (?, ?, ?, ?, ?, ?)", site.id, kind, title, url, count, now);
-        if (fresh) tell("joined", read.title, site.address, read.pages.length);
+        // A day's changes to one site are one piece of news, however often it is published
+        const day = Math.floor(now / DAY) * DAY;
+        const tell = (kind, pages) => {
+          const today = one("SELECT id, pages FROM events WHERE site = ? AND kind = ? AND at >= ? AND pages <> '' ORDER BY id DESC", site.id, kind, day);
+          const urls = [...new Set([...pages.map((p) => p.url), ...(today ? JSON.parse(today.pages) : [])])];
+          if (today) run("UPDATE events SET title = ?, url = ?, count = ?, at = ?, pages = ? WHERE id = ?", pages[0].title, pages[0].url, urls.length, now, JSON.stringify(urls), today.id);
+          else run("INSERT INTO events (site, kind, title, url, count, at, pages) VALUES (?, ?, ?, ?, ?, ?, ?)", site.id, kind, pages[0].title, pages[0].url, pages.length, now, JSON.stringify(urls));
+        };
+        // A page new today is new, not updated as well
+        const news = new Set(all("SELECT pages FROM events WHERE site = ? AND kind = 'added' AND at >= ? AND pages <> ''", site.id, day).flatMap((e) => JSON.parse(e.pages)));
+        if (fresh) run("INSERT INTO events (site, kind, title, url, count, at) VALUES (?, 'joined', ?, ?, ?, ?)", site.id, read.title, site.address, read.pages.length, now);
         else {
           // A dated page is news by its own date
           const undated = added.filter((p) => !p.date);
-          if (undated.length) tell("added", undated[0].title, undated[0].url, undated.length);
-          if (changed.length) tell("updated", changed[0].title, changed[0].url, changed.length);
+          if (undated.length) tell("added", undated);
+          const old = changed.filter((p) => !news.has(p.url));
+          if (old.length) tell("updated", old);
         }
         const moved = fresh || added.length + changed.length + had.size > 0;
         store.set(site.id, { title: read.title, description: read.description, icon: read.icon, repo: read.repo, app: read.app,
@@ -111,6 +128,8 @@ export function open_store(file) {
     // ── What readers see: approved sites only ──
     counts: () => new Map(all(`SELECT s.id, (SELECT count(*) FROM pages p WHERE p.site = s.id) AS pages, (SELECT count(*) FROM charts c WHERE c.site = s.id) AS charts FROM sites s`).map((r) => [r.id, r])),
     charts: () => all("SELECT c.*, s.name, s.title AS site_title, s.address FROM charts c JOIN sites s ON s.id = c.site WHERE s.state = 'approved' ORDER BY s.id, c.rowid"),
+    /** Each site's system cards, by the site's id. */
+    systems: () => new Map(all("SELECT y.* FROM systems y JOIN sites s ON s.id = y.site WHERE s.state = 'approved'").map((r) => [r.site, JSON.parse(r.cards)])),
     pages: () => all("SELECT p.*, s.name FROM pages p JOIN sites s ON s.id = p.site WHERE s.state = 'approved' ORDER BY p.id"),
     activity: (limit, site = "") => all(`
       SELECT * FROM (
