@@ -32,6 +32,7 @@ projects:
     name: tool                              # its address here: /tool/
     title: My tool
     description: What it is for
+    look: own                               # keeps its own theme; others wear the home site's
 ```
 
 `mnd` (in mndspace) builds folders before serving them. On its own, mndfeed serves a folder that holds an `index.html`.
@@ -52,5 +53,5 @@ These win over the file, so one folder runs both here and online.
 
 ## What to keep
 
-The data folder holds `index.db` and the keys. Pages can be read again, so losing it costs only the sites that joined,
+The data folder holds `index.db` and the keys, or `published.db` for [a network of files](api.md#files). Pages can be read again, so losing it costs only the sites that joined,
 your approvals and the history of what was new. Sites in `mnd.yaml` come back by themselves.

@@ -11,6 +11,8 @@ export const WORK = ".mnd";
 const JOIN = ["approve", "open", "closed"];
 const ACCESS = ["public", "private"];
 /** The lists a site may be in, and what each calls it. */
+/** Hosts that give each owner a name before theirs. */
+const SHARED = /\.(github|gitlab)\.io$|\.(pages\.dev|netlify\.app|vercel\.app|onrender\.com|fly\.dev)$/;
 const LISTS = { projects: "project", studies: "study", sites: "site" };
 const KEYS = ["title", "description", "url", "port", "home", ...Object.keys(LISTS), "join", "trust", "access", "explorer"];
 /** Names the server answers itself. */
@@ -29,24 +31,25 @@ export function site_address(text) {
   return url.href;
 }
 
-/** A name for an address: its last folder, else its host (`kotulc.github.io/mndmap/` is `mndmap`, `mndspace.io` is `mndspace`). */
+/** A name for an address: its last folder, else its host (`kotulc.github.io/mndmap/` is `mndmap`, `kotulc.github.io` is `kotulc`, `mndspace.io` is `mndspace`). */
 export function name_of(address) {
   const url = new URL(address);
   const last = url.pathname.split("/").filter(Boolean).at(-1);
-  return slug(last ? decodeURIComponent(last) : url.hostname.replace(/^www\./, "").replace(/(.)\.[a-z]+$/, "$1")) || "site";
+  return slug(last ? decodeURIComponent(last) : url.hostname.replace(/^www\./, "").replace(SHARED, "").replace(/(.)\.[a-z]+$/, "$1")) || "site";
 }
 
 /** One entry of a list: a folder or address, or a mapping whose `at` is one and whose other keys win.
- *  `live` is the published address of a folder, used where the folder is not. */
-function entry(item, kind, dir) {
+ *  `live` is the published address of a folder, used where the folder is not, or for any but the home with `published`. */
+function entry(item, kind, dir, published = false) {
   const said = typeof item === "string" ? { at: item } : item;
   if (!said || typeof said.at !== "string") throw new Error(`${CONFIG}: each site needs an address or a folder, as text or as "at:"`);
-  const { at, live, name, title, description } = said;
-  const own = { kind, title, description, live: live && site_address(live) };
+  const { at, live, name, title, description, look } = said;
+  if (look != null && !["home", "own"].includes(look)) throw new Error(`${CONFIG}: a site's "look" is home, the home site's, or own`);
+  const own = { kind, title, description, live: live && site_address(live), ...(look === "own" && { look }) };
   if (is_web(at)) return { ...own, name: slug(name ?? name_of(site_address(at))), address: site_address(at) };
   const folder = resolve(dir, at);
   const called = slug(name ?? basename(folder));
-  if (existsSync(folder)) return { ...own, name: called, folder };
+  if (existsSync(folder) && !(published && own.live && kind !== "home")) return { ...own, name: called, folder };
   if (own.live) return { ...own, name: called, address: own.live };
   return { ...own, name: called, missing: at };
 }
@@ -64,7 +67,8 @@ function hosted_at(env) {
   return at || undefined;
 }
 
-export function load_config(dir = ".", env = process.env) {
+/** `published`: the network as it is on the web, its sites read at their `live` addresses though their folders are here. */
+export function load_config(dir = ".", env = process.env, { published = false } = {}) {
   dir = resolve(dir);
   const file = join(dir, CONFIG);
   const raw = existsSync(file) ? parse(readFileSync(file, "utf8")) ?? {} : {};
@@ -75,12 +79,12 @@ export function load_config(dir = ".", env = process.env) {
   const port = Number(env.PORT || raw.port || 4200);
   const said = hosted_at(env) ?? raw.url;
   const url = said ? site_address(said) : `http://localhost:${port}/`;
-  if (new URL(url).pathname !== "/") throw new Error(`${CONFIG}: "url" is the index's own address, with no folder after the host`);
+  if (!published && new URL(url).pathname !== "/") throw new Error(`${CONFIG}: "url" is the index's own address, with no folder after the host`);
 
-  const home = raw.home == null ? undefined : { ...entry(raw.home, "home", dir), home: true };
+  const home = raw.home == null ? undefined : { ...entry(raw.home, "home", dir, published), home: true };
   const listed = Object.entries(LISTS).flatMap(([list, kind]) => {
     if (raw[list] != null && !Array.isArray(raw[list])) throw new Error(`${CONFIG}: "${list}" should be a list, one "- " line a site`);
-    return (raw[list] ?? []).map((item) => entry(item, kind, dir));
+    return (raw[list] ?? []).map((item) => entry(item, kind, dir, published));
   });
   const sites = [...(home ? [home] : []), ...listed];
   const names = new Set();
@@ -101,7 +105,7 @@ export function load_config(dir = ".", env = process.env) {
     trust: [raw.trust ?? []].flat().map(site_address),
     data: resolve(dir, env.MND_DATA || WORK),
     proxied: env.MND_TRUST_PROXY === "1" || !!(env.RENDER || env.FLY_APP_NAME || env.RAILWAY_PUBLIC_DOMAIN),
-    explorer: raw.explorer === false ? undefined : String(raw.explorer ?? "https://kotulc.github.io/mndflow/app/"),
+    explorer: raw.explorer === false ? undefined : String(raw.explorer ?? "https://kotulc.github.io/mndflow/"),
   };
 }
 

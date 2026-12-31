@@ -104,7 +104,7 @@ export async function read_site(source) {
   const system = cards ? system_of(await json(source, cards), (page) => whole(base, page, { rooted: false, from: cards })) : null;
   return {
     title: title || read.title, description: description || read.description || "", icon: icon || read.icon || "",
-    repo: repo ?? "", app: whole(base, own.app) ?? "", system, pages: read.pages,
+    repo: repo ?? "", app: whole(base, own.app) ?? "", system, pages: read.pages, known: read.known ?? {},
     charts: list(own.charts).slice(0, 200).flatMap((c) => {
       const url = whole(base, c?.url);
       return url ? [{ url, page: page_address(base, c.page) ?? base, title: str(c.title, 160) || "Untitled", text: str(c.text) }] : [];
@@ -115,6 +115,14 @@ export async function read_site(source) {
 async function read_mndsite(source, meta) {
   const { base } = source;
   const search = await json(source, "search-index.json") ?? {};
+  // How long each page is, and its sections, where the site tells of them (`pages.json`)
+  const outlined = await json(source, "pages.json").catch(() => null);
+  const from = new URL("pages.json", base).href;
+  const known = {};
+  for (const c of list(outlined?.cards).slice(0, 2 * PAGES)) {
+    const url = page_address(base, typeof c?.page === "string" ? whole(base, c.page, { rooted: false, from }) : null);
+    if (url && c.size > 0 && c.size < 1e6) known[url] = { size: Math.round(c.size), sections: list(c.sections).slice(0, 12).map((s) => ({ title: str(s?.title, 80), body: str(s?.body, 130) })).filter((s) => s.title) };
+  }
   const seen = new Set();
   const pages = meta.pages.slice(0, PAGES).flatMap((p) => {
     const url = page_address(base, p?.url);
@@ -123,9 +131,10 @@ async function read_mndsite(source, meta) {
     const text = str(words_of(search[p.url]), TEXT);
     const tags = Object.values(p.facets ?? {}).flat().map((t) => str(t, 60)).filter(Boolean).slice(0, 20);
     return [{ url, title: str(p.name, 200) || "Untitled", summary: str(p.desc) || str(p.excerpt), text, date: day(p.published), tags,
+              shows: [...new Set(list(p.shows).filter((k) => typeof k === "string" && /^[a-z-]{1,20}$/.test(k)))].slice(0, 12),
               links: links_of(base, p.links) }];
   });
-  return { title: "", pages };
+  return { title: "", pages, known };
 }
 
 const links_of = (base, links, how = {}) => [...new Set(list(links).flatMap((l) => {
