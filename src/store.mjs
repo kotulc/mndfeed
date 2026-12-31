@@ -20,11 +20,12 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS pages (
     id INTEGER PRIMARY KEY, site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
     url TEXT NOT NULL, title TEXT NOT NULL, summary TEXT NOT NULL, date TEXT NOT NULL, tags TEXT NOT NULL,
-    links TEXT NOT NULL, hash TEXT NOT NULL, UNIQUE(site, url));
+    links TEXT NOT NULL, hash TEXT NOT NULL, place INTEGER NOT NULL DEFAULT 0, shows TEXT NOT NULL DEFAULT '[]', UNIQUE(site, url));  -- its place in the site's own order, and what it holds besides words
   CREATE TABLE IF NOT EXISTS charts (
     site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
     url TEXT NOT NULL, page TEXT NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL, UNIQUE(site, url));
   CREATE TABLE IF NOT EXISTS systems (site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, cards TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS known (site INTEGER PRIMARY KEY REFERENCES sites(id) ON DELETE CASCADE, pages TEXT NOT NULL);  -- how long each page is and its sections, by its address
   CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY, site INTEGER NOT NULL REFERENCES sites(id) ON DELETE CASCADE,
     kind TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL, count INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -45,6 +46,9 @@ export function open_store(file) {
   db.exec(SCHEMA);
   // An index made before events held their pages
   if (!db.prepare("SELECT 1 FROM pragma_table_info('events') WHERE name = 'pages'").get()) db.exec("ALTER TABLE events ADD COLUMN pages TEXT NOT NULL DEFAULT ''");
+  // …or pages their places and what they show, which the next read gives
+  for (const [name, type] of [["place", "INTEGER NOT NULL DEFAULT 0"], ["shows", "TEXT NOT NULL DEFAULT '[]'"]])
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('pages') WHERE name = ?").get(name)) db.exec(`ALTER TABLE pages ADD COLUMN ${name} ${type}`);
   const held = new Map();
   const sql = (text) => held.get(text) ?? held.set(text, db.prepare(text)).get(text);
   const all = (text, ...with_) => sql(text).all(...with_).map(row_of);
@@ -78,18 +82,22 @@ export function open_store(file) {
     /** A site's pages replaced by what was just read: only what changed is written, and told once. */
     save(site, read) {
       return whole(() => {
-        const had = new Map(all("SELECT id, url, hash FROM pages WHERE site = ?", site.id).map((p) => [p.url, p]));
+        const had = new Map(all("SELECT id, url, hash, place, shows FROM pages WHERE site = ?", site.id).map((p) => [p.url, p]));
         const fresh = !site.read;
         const [added, changed] = [[], []];
-        for (const p of read.pages) {
-          const hash = hash_of(p);
+        for (const [place, p] of read.pages.entries()) {
+          const hash = hash_of(p), shows = JSON.stringify(p.shows ?? []);
           const old = had.get(p.url);
           had.delete(p.url);
-          if (old?.hash === hash) continue;
+          if (old?.hash === hash) {
+            // Neither is news of the page
+            if (old.place !== place || old.shows !== shows) run("UPDATE pages SET place = ?, shows = ? WHERE id = ?", place, shows, old.id);
+            continue;
+          }
           (old ? changed : added).push(p);
           if (old) run("DELETE FROM pages WHERE id = ?", old.id);
-          const { lastInsertRowid: id } = run("INSERT INTO pages (site, url, title, summary, date, tags, links, hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            site.id, p.url, p.title, p.summary, p.date, JSON.stringify(p.tags), JSON.stringify(p.links), hash);
+          const { lastInsertRowid: id } = run("INSERT INTO pages (site, url, title, summary, date, tags, links, hash, place, shows) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            site.id, p.url, p.title, p.summary, p.date, JSON.stringify(p.tags), JSON.stringify(p.links), hash, place, shows);
           run("INSERT INTO words (rowid, title, summary, tags, body) VALUES (?, ?, ?, ?, ?)", id, p.title, p.summary, p.tags.join(" "), p.text);
         }
         for (const gone of had.values()) run("DELETE FROM pages WHERE id = ?", gone.id);
@@ -97,6 +105,8 @@ export function open_store(file) {
         for (const c of read.charts) run("INSERT OR IGNORE INTO charts VALUES (?, ?, ?, ?, ?)", site.id, c.url, c.page, c.title, c.text);
         run("DELETE FROM systems WHERE site = ?", site.id);
         if (read.system) run("INSERT INTO systems VALUES (?, ?)", site.id, JSON.stringify(read.system));
+        run("DELETE FROM known WHERE site = ?", site.id);
+        if (Object.keys(read.known ?? {}).length) run("INSERT INTO known VALUES (?, ?)", site.id, JSON.stringify(read.known));
 
         const now = Date.now();
         // A day's changes to one site are one piece of news, however often it is published
@@ -130,27 +140,37 @@ export function open_store(file) {
     charts: () => all("SELECT c.*, s.name, s.title AS site_title, s.address FROM charts c JOIN sites s ON s.id = c.site WHERE s.state = 'approved' ORDER BY s.id, c.rowid"),
     /** Each site's system cards, by the site's id. */
     systems: () => new Map(all("SELECT y.* FROM systems y JOIN sites s ON s.id = y.site WHERE s.state = 'approved'").map((r) => [r.site, JSON.parse(r.cards)])),
-    pages: () => all("SELECT p.*, s.name FROM pages p JOIN sites s ON s.id = p.site WHERE s.state = 'approved' ORDER BY p.id"),
+    /** How long each of a site's pages is, and its sections, by their addresses. */
+    known: (site) => JSON.parse(one("SELECT pages FROM known WHERE site = ?", site)?.pages ?? "{}"),
+    /** Every page, site by site, in each site's own order. */
+    pages: () => all("SELECT p.*, s.name, s.title AS site_title, s.address, s.icon FROM pages p JOIN sites s ON s.id = p.site WHERE s.state = 'approved' ORDER BY p.site, p.place, p.id"),
+    /** Every page's words, by the page's id. */
+    texts: () => new Map(all("SELECT rowid AS id, body FROM words").map((r) => [r.id, r.body])),
     activity: (limit, site = "") => all(`
       SELECT * FROM (
-        SELECT e.kind, e.title, e.url, '' AS summary, e.count, e.at, s.name, s.title AS site_title, s.address FROM events e JOIN sites s ON s.id = e.site WHERE s.state = 'approved'
+        SELECT e.kind, e.title, e.url, '' AS summary, e.count, e.at, e.pages, '[]' AS tags, s.name, s.title AS site_title, s.address, s.icon FROM events e JOIN sites s ON s.id = e.site WHERE s.state = 'approved'
         UNION ALL
-        SELECT 'post', p.title, p.url, p.summary, 1, unixepoch(p.date) * 1000, s.name, s.title, s.address FROM pages p JOIN sites s ON s.id = p.site
+        SELECT 'post', p.title, p.url, p.summary, 1, unixepoch(p.date) * 1000, '', p.tags, s.name, s.title, s.address, s.icon FROM pages p JOIN sites s ON s.id = p.site
           WHERE s.state = 'approved' AND p.date <> '' AND p.date <= date('now', '+1 day') AND unixepoch(p.date) IS NOT NULL)
       WHERE ?1 = '' OR name = ?1 ORDER BY at DESC, title LIMIT ?2`, site, limit),
+    /** What the pages at `urls` are called now; one that is gone is left out. */
+    named: (urls) => urls.flatMap((url) => one("SELECT url, title FROM pages WHERE url = ?", url) ?? []).map(row_of),
     /** The best pages for a reader's words: all of them first, any of them when no page has all. */
     search(q, { limit = 20, site = "" } = {}) {
       const terms = words_in(q);
       if (!terms.length) return [];
       const ask = (match) => all(`
-        SELECT p.url, p.title, p.summary, p.date, p.tags, s.name, s.title AS site_title, s.address,
+        SELECT p.url, p.title, p.summary, p.date, p.tags, p.shows, s.name, s.title AS site_title, s.address, s.icon,
           snippet(words, 3, '', '', '…', 28) AS found
         FROM words JOIN pages p ON p.id = words.rowid JOIN sites s ON s.id = p.site
         WHERE words MATCH ?1 AND s.state = 'approved' AND (?2 = '' OR s.name = ?2)
         ORDER BY bm25(words, 10, 4, 5, 1) LIMIT ?3`, match, site, limit);
       const each = terms.map((t) => `"${t}"*`);
       const best = ask(each.join(" AND "));
-      return best.length || terms.length === 1 ? best : ask(each.join(" OR "));
+      const got = best.length || terms.length === 1 ? best : ask(each.join(" OR "));
+      // A page is told by its own summary, unless the words are only in its text
+      const said = (r) => { const own = `${r.title} ${r.summary}`.toLowerCase(); return !!r.summary && terms.every((t) => own.includes(t.toLowerCase())); };
+      return got.map((r) => ({ ...r, found: said(r) ? "" : r.found }));
     },
   };
   return store;

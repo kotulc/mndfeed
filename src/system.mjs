@@ -55,15 +55,15 @@ export function system_of(raw, whole) {
   // What passes between its cards, for a drawing of how they work
   const flow = list(raw.flow, LINES).map((l) => ({ from: id_of(l?.from), to: id_of(l?.to), label: str(l?.label, 200), kind: "data" })).filter((l) => seen.has(l.from) && seen.has(l.to) && l.from !== l.to && l.label);
   const show = Array.isArray(raw.show) ? SHOWN.filter((x) => raw.show.includes(x)) : undefined;
-  return { cards, lines, ...(flow.length && { flow }), ...(relations.length && { relations }), ...(show && { show }), legend: named(list(raw.legend, 60).filter((r) => !r?.line)), tags: named(raw.tags).filter((t) => t.ink), ...some({ explorer: typeof raw.explorer === "string" && whole(raw.explorer), present: typeof raw.present === "string" && whole(raw.present) }) };
+  return { cards, lines, ...(flow.length && { flow }), ...(relations.length && { relations }), ...(show && { show }), legend: named(list(raw.legend, 60).filter((r) => !r?.line)), tags: named(raw.tags).filter((t) => t.ink), ...some({ explorer: typeof raw.explorer === "string" && whole(raw.explorer) }) };
 }
 
 
 const bare = (url) => String(url ?? "").replace(/\/*$/, "");
 
 /** One system of all: `sites` as the store gives them, `held` each one's own by its id, `pages` every page with its
- *  site's id and its links. */
-export function network_system(config, sites, held, { pages = [] } = {}) {
+ *  site's id and its links, `page_file` where one site's are, beside this. */
+export function network_system(config, sites, held, { pages = [], page_file = (name) => `pages?site=${encodeURIComponent(name)}` } = {}) {
   const cards = new Map();
   const lines = new Map();
   const flow = new Map();
@@ -118,12 +118,7 @@ export function network_system(config, sites, held, { pages = [] } = {}) {
     if (anchor) Object.assign(cards.get(anchor), { url: s.address, ...(s.repo && { repo: s.repo }) });
     else anchor = put({ id: slug(s.name), name, type: "site", inputs: [], outputs: [], maintains: [], tags: [], facts: [], body: "", sections: [], icon: icon_of("web"), url: s.address,
       ...some({ description: s.description, repo: s.repo }) });
-    if (held.has(s.id)) {
-      take(s, anchor);
-      // A site's presentation is its card's, where it names no other
-      const { present } = held.get(s.id);
-      if (present) cards.get(anchor).deck ??= present;
-    }
+    if (held.has(s.id)) take(s, anchor);
     card_of.set(s.id, anchor);
   }
 
@@ -167,7 +162,7 @@ export function network_system(config, sites, held, { pages = [] } = {}) {
   // Each site's pages stand in its card, by name until they are asked for
   const paged = new Map(sites.flatMap((s) => {
     const own = site_pages(s, pages.filter((p) => p.site === s.id), held.get(s.id));
-    return own.cards.length ? [[card_of.get(s.id), { at: `pages?site=${encodeURIComponent(s.name)}`, ...outline(own) }]] : [];
+    return own.cards.length ? [[card_of.get(s.id), { at: page_file(s.name), ...outline(own) }]] : [];
   }));
   const out = [...cards.values()];
   // Where other sites stand beside the card that holds the home's, it opens inside that one
@@ -179,15 +174,12 @@ export function network_system(config, sites, held, { pages = [] } = {}) {
 
 
 /** One site's pages as a system: its folders and pages, one inside the other, and the links between them. Those about
- *  its cards (`held`, its own system) are left out: they are cards already. */
-export function site_pages(site, all, held) {
+ *  its cards (`held`, its own system) are left out: they are cards already. `known` has each page's length and sections, by address. */
+export function site_pages(site, all, held, known = {}) {
   const about = new Set((held?.cards ?? []).map((c) => bare(c.page?.replace(/#.*$/, ""))));
-  // Its introduction, presentation and drawings are beside its explorer, in a folder of their own
-  const beside = held?.explorer && bare(new URL("..", held.explorer).href);
-  const own = beside && beside !== bare(site.address) ? beside : null;
-  const pages = all.filter((p) => !about.has(bare(p.url)) && !(own && `${bare(p.url)}/`.startsWith(`${own}/`)));
+  const pages = all.filter((p) => !about.has(bare(p.url)));
   const at = (url) => url.startsWith(site.address) ? `/${url.slice(site.address.length)}` : url;
-  const system = system_of_pages({ title: site.title || site.name, description: site.description, pages: pages.map((p) => ({ url: at(p.url), name: p.title, desc: p.summary, tags: p.tags, links: p.links.map(at) })) });
+  const system = system_of_pages({ title: site.title || site.name, description: site.description, pages: pages.map((p) => ({ url: at(p.url), name: p.title, desc: p.summary, tags: p.tags, links: p.links.map(at), ...known[p.url] })) });
   for (const c of system.cards) if (c.page) c.page = new URL(c.page, site.address).href;
   return system;
 }

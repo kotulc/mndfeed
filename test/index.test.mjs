@@ -10,6 +10,7 @@ import { read_html } from "../src/html.mjs";
 import { indexer } from "../src/indexer.mjs";
 import { sessions } from "../src/keys.mjs";
 import { get, is_inside, is_public } from "../src/net.mjs";
+import { publish } from "../src/publish.mjs";
 import { serve } from "../src/server.mjs";
 import { open_store } from "../src/store.mjs";
 
@@ -137,9 +138,11 @@ test("activity tells of joining, new pages, changes and dated posts, once each",
   const kinds = async () => (await (await n.ask("/api/activity")).json()).activity.map((e) => `${e.kind} ${e.count}`).sort();
   await n.index.refresh_all();
   assert.deepEqual(await kinds(), ["joined 1"]);
-  Object.assign(n.web, mndsite(base, { words: { "/guide": "Turning it off" }, pages: [{ name: "Guide", url: "/guide" }, { name: "New", url: "/new" }, { name: "Post", url: "/post", published: "2026-01-02" }] }));
+  Object.assign(n.web, mndsite(base, { words: { "/guide": "Turning it off" }, pages: [{ name: "Guide", url: "/guide" }, { name: "New", url: "/new" }, { name: "Post", url: "/post", published: "2026-01-02", facets: { tags: ["news"] } }] }));
   await n.index.refresh_all();
   assert.deepEqual(await kinds(), ["added 1", "joined 1", "post 1", "updated 1"]);
+  const { activity } = await (await n.ask("/api/activity")).json();
+  assert.deepEqual(activity.filter((e) => e.tags).map((e) => [e.title, e.tags]), [["Post", ["news"]]]);
   assert.equal((await (await n.ask("/feed.json")).json()).items.length, 4);
 });
 
@@ -191,7 +194,7 @@ test("an index on this machine is not read by the pages of other sites", async (
 test("a private network shows nothing without a key", async () => {
   const n = await network({ yaml: "access: private\nhome: ./home", files: { "home/index.html": "inside", "home/a.txt": "inside" } });
   for (const path of ["/", "/a.txt", "/-/", "/nothing"]) assert.equal((await n.ask(path)).status, 302, path);
-  for (const path of ["/api/search?q=a", "/api/network", "/api/system", "/api/pages?site=x", "/api/model", "/api/charts", "/api/tags", "/api/activity", "/feed.json", "/-/api/sites"]) {
+  for (const path of ["/api/search?q=a", "/api/network", "/api/system", "/api/pages?site=x", "/api/pages", "/api/model", "/api/charts", "/api/tags", "/api/activity", "/feed.json", "/-/api/sites"]) {
     const answer = await n.ask(path);
     assert.equal(answer.status, 401, path);
     assert.equal(answer.headers.get("access-control-allow-origin"), null);
@@ -276,7 +279,7 @@ const cards = (files, more) => ({ ...read_system(Object.entries(files).map(([nam
 test("every site's cards are one system, joined where they name each other", async () => {
   const [a, b] = ["https://a.test/", "https://b.test/shop/"];
   const n = await network({ yaml: `home: ${ME}\nprojects: [${a}, ${b}]`, web: {
-    ...mndsite(ME, { title: "Hub", system: cards({ hub: "description: The hub\nuses: Till", till: "# Till\ndescription: Takes money\npurpose: To be paid" }, { explorer: "system/explore/" }) }),
+    ...mndsite(ME, { title: "Hub", system: cards({ hub: "description: The hub\nuses: Till", till: "# Till\ndescription: Takes money\npurpose: To be paid" }, { explorer: "cards/" }) }),
     ...mndsite(a, { title: "Till", system: cards({ till: "# Till\ndescription: Takes every payment", drawer: "# Drawer\ndescription: Holds coins\nuses: Vault" }) }),
     ...mndsite(b, { title: "Shop", system: cards({ vault: "# Vault\ndescription: Keeps it all" }) }) } });
   const got = await (await n.ask("/api/system")).json();
@@ -287,7 +290,7 @@ test("every site's cards are one system, joined where they name each other", asy
   assert.equal(by.till.url, a);
   assert.deepEqual([by.drawer.parent, by.vault.parent, by.shop.type], ["till", "shop", "site"]);
   assert.deepEqual(got.lines.map((l) => [l.from, l.label, l.to]).sort(), [["drawer", "uses", "vault"], ["hub", "uses", "till"]]);
-  assert.equal((await (await n.ask("/api/network")).json()).explorer, `${ME}system/explore/?system=%2Fapi%2Fsystem`);
+  assert.equal((await (await n.ask("/api/network")).json()).explorer, `${ME}cards/?system=%2Fapi%2Fsystem`);
 });
 
 test("the home's relations are everyone's, and links between sites' pages are one", async () => {
@@ -295,7 +298,7 @@ test("the home's relations are everyone's, and links between sites' pages are on
   const said = "# Relations\n\n## uses\ndescription: Works with it.\ncolor: blue\nalso: asks\n\n## links\ncolor: green\nfound in: page links\n";
   const home = read_system([{ name: "hub.md", text: "# Hub\ndescription: The hub\nrelations: asks Till" }, { name: "till.md", text: "# Till\ndescription: Takes money" }, { name: "relations.md", text: said }]);
   const n = await network({ yaml: `home: ${ME}\nprojects: [${a}, ${b}]`, web: {
-    ...mndsite(ME, { title: "Hub", system: { ...home, explorer: "system/explore/" } }),
+    ...mndsite(ME, { title: "Hub", system: { ...home, explorer: "cards/" } }),
     ...mndsite(a, { title: "Till", pages: [{ name: "Guide", url: "/guide", links: [`${b}one/`, `${b}two/`] }, { name: "More", url: "/guide/more", links: ["/guide"] }] }),
     ...mndsite(b, { title: "Shop", pages: [{ name: "One", url: "/one", links: [] }], system: cards({ shelf: "# Shelf\ndescription: By the Till" }) }) } });
   const got = await (await n.ask("/api/system")).json();
@@ -328,6 +331,7 @@ test("a site published many times in a day is one piece of news, counting each p
   await publish({ "/guide": "Fourth", "/new": "Second" }, both);
   const { activity } = await (await n.ask("/api/activity")).json();
   assert.deepEqual(activity.map((e) => `${e.kind} ${e.count}`).sort(), ["added 1", "joined 1", "updated 1"]);
+  assert.deepEqual(activity.filter((e) => e.pages).map((e) => [e.kind, e.pages.map((p) => p.title)]).sort(), [["added", ["New"]], ["updated", ["Guide"]]]);
 });
 
 test("a site that is a card inside the home's one card is that card, and its flow comes along", async () => {
@@ -341,21 +345,21 @@ test("a site that is a card inside the home's one card is that card, and its flo
   assert.equal(got.home, undefined);
 });
 
-test("a drawing of the network opens inside the home's card, and a site's presentation is its card's", async () => {
+test("a drawing of the network opens inside the home's card, and a card's presentation is a page of its own site", async () => {
   const [a, b] = ["https://a.test/", "https://b.test/"];
   const n = await network({ yaml: `home: ${ME}\nprojects: [${a}, ${b}]`, web: {
     ...mndsite(ME, { title: "Hub", system: cards({ hub: "# Hub\ndescription: Holds them\ncontains: Till", till: "# Till\ndescription: Takes money" }) }),
-    ...mndsite(a, { title: "Till", system: cards({ till: "# Till\ndescription: Takes every payment" }, { present: "system/?present" }) }),
-    ...mndsite(b, { title: "Shop", system: cards({ shelf: "# Shelf\ndescription: Holds goods\npresentation: https://elsewhere.test/talk/" }, { present: "javascript:alert(1)" }) }) } });
+    ...mndsite(a, { title: "Till", system: cards({ till: "# Till\ndescription: Takes every payment\npresentation: https://a.test/talk/" }) }),
+    ...mndsite(b, { title: "Shop", system: cards({ shelf: "# Shelf\ndescription: Holds goods\npresentation: https://elsewhere.test/talk/" }) }) } });
   const got = await (await n.ask("/api/system")).json();
   assert.equal(got.home, "hub");
-  assert.deepEqual(Object.fromEntries(got.cards.filter((c) => c.deck).map((c) => [c.id, c.deck])), { till: `${a}system/?present` });
+  assert.deepEqual(Object.fromEntries(got.cards.filter((c) => c.deck).map((c) => [c.id, c.deck])), { till: `${a}talk/` });
 });
 
 test("where the home defines no relations, those of its sites are used", async () => {
   const a = "https://a.test/";
   const own = read_system([{ name: "till.md", text: "# Vault\ndescription: Holds money\nguards: Coins" }, { name: "coins.md", text: "# Coins\ndescription: Money" }, { name: "relations.md", text: "## guards\ndescription: Keeps it safe.\ncolor: pink" }]);
-  const n = await network({ yaml: `projects: [${a}]`, web: mndsite(a, { title: "Till", system: { ...own, explorer: "system/explore/" } }) });
+  const n = await network({ yaml: `projects: [${a}]`, web: mndsite(a, { title: "Till", system: { ...own, explorer: "cards/" } }) });
   const got = await (await n.ask("/api/system")).json();
   assert.deepEqual(got.legend.filter((r) => r.line), [{ name: "guards", line: "guards", text: "Keeps it safe", ink: { colour: 6 } }]);
 });
@@ -374,4 +378,74 @@ test("a site's cards are taken as text, and cannot reach past it", async () => {
   assert.equal(got.length, 3);
   assert.deepEqual(lines, []);
   assert.equal(n.store.systems().values().next().value.explorer, undefined);
+});
+
+test("every page is listed site by site, in each site's own order as it is now", async () => {
+  const page = (name, desc = "", shows) => ({ name, url: `/${name.toLowerCase()}`, desc, shows });
+  const web = { ...mndsite("https://a.test/one/", { title: "One", pages: [page("Start"), page("Guide"), page("About")] }), ...mndsite("https://a.test/two/", { title: "Two" }) };
+  const n = await network({ yaml: "projects: [https://a.test/one/, https://a.test/two/]", web });
+  const listed = async () => (await (await n.ask("/api/pages")).json()).results.map((r) => `${r.site.title}: ${r.title}`);
+  assert.deepEqual(await listed(), ["One: Start", "One: Guide", "One: About", "Two: Guide"]);
+  // Changed, moved and added pages stand where the site has them
+  web["https://a.test/one/site-meta.json"] = JSON.stringify({ pages: [page("About"), page("Start", "Changed"), page("New"), page("Guide")] });
+  await n.index.refresh_all();
+  assert.deepEqual(await listed(), ["One: About", "One: Start", "One: New", "One: Guide", "Two: Guide"]);
+  // What a page holds is told, and is no news of it
+  const news = async () => JSON.stringify((await (await n.ask("/api/activity")).json()).activity);
+  const before = await news();
+  web["https://a.test/one/site-meta.json"] = JSON.stringify({ pages: [page("About", "", ["image", "image", "<b>", 4]), page("Start", "Changed"), page("New"), page("Guide")] });
+  await n.index.refresh_all();
+  assert.deepEqual((await (await n.ask("/api/pages")).json()).results.map((r) => r.shows), [["image"], undefined, undefined, undefined, undefined]);
+  assert.equal(await news(), before);
+  assert.equal((await n.ask("/api/pages?site=none")).status, 404);
+});
+
+test("a site's pages keep their lengths, and are read without them", async () => {
+  const base = "https://a.test/one/";
+  const web = mndsite(base);
+  web[`${base}pages.json`] = JSON.stringify({ version: 1, title: "One", cards: [{ id: "guide", name: "Guide", page: "guide/", size: 400 }, { id: "bad", page: "bad/", size: -1 }, { id: "no" }] });
+  const n = await network({ yaml: `projects: [${base}]`, web });
+  const { cards } = await (await n.ask("/api/pages?site=one")).json();
+  assert.equal(cards.find((c) => c.name === "Guide").size, 400);
+  web[`${base}pages.json`] = "{ broken";
+  await n.index.refresh_all();
+  const again = await (await n.ask("/api/pages?site=one")).json();
+  assert.equal(again.cards.length, 1);
+});
+
+test("an index without a server is files at the same addresses, and tells what is new when it is written again", async () => {
+  const HOME = "https://me.github.io/", SHOP = `${HOME}shop/`;
+  const dir = folder({ "mnd.yaml": `title: Mine\nurl: ${HOME}\nhome: { at: ./home, name: me }\nprojects:\n  - { at: ./shop, live: "${SHOP}" }\n`, "shop/readme.md": "", "home/readme.md": "", "site/index.html": "<title>Mine</title>",
+    ...Object.fromEntries(Object.entries(mndsite("", { title: "Mine" })).map(([name, text]) => [`site/${name}`, text])) });
+  const config = load_config(dir, {}, { published: true });
+  config.sites[0].dir = join(dir, "site");
+  assert.equal(config.sites[1].address, SHOP);
+  assert.equal(config.sites[1].folder, undefined);
+  let web = mndsite(SHOP, { title: "Shop" });
+  const fetcher = async (url) => web[url] === undefined ? null : { text: web[url], url, type: "text/html" };
+  const read = (path) => JSON.parse(readFileSync(join(dir, "site", path), "utf8"));
+  assert.deepEqual((await publish(config, join(dir, "site"), { fetcher })).failed, []);
+  const { all, results } = read("api/search");
+  assert.equal(all, true);
+  assert.deepEqual(results.map((r) => [r.url, r.text]), [[`${HOME}guide/`, "Turning the crank"], [`${SHOP}guide/`, "Turning the crank"]]);
+  assert.equal(read("api/pages-shop").cards.length, 1);
+  assert.equal(read("api/system").cards.find((c) => c.name === "Shop").pages.at, "pages-shop");
+  assert.deepEqual(read("api/network").sites.map((s) => s.name), ["me", "shop"]);
+  assert.equal(read("api/network").join, "closed");
+
+  web = mndsite(SHOP, { title: "Shop", pages: [{ name: "Guide", url: "/guide" }, { name: "Prices", url: "/prices" }] });
+  await publish(config, join(dir, "site"), { fetcher });
+  assert.ok(read("api/activity").activity.some((e) => e.kind === "added" && e.title === "Prices"));
+  // A site out of reach stays as it was
+  web = {};
+  const { failed } = await publish(config, join(dir, "site"), { fetcher });
+  assert.deepEqual(failed.map((f) => [f.name, f.held]), [["shop", true]]);
+  assert.equal(read("api/search").results.length, 3);
+  await assert.rejects(publish({ ...config, access: "private" }, dir, { fetcher }), /needs a server/);
+});
+
+test("a site is named by its owner's name on a shared host, and may keep its own look", () => {
+  const { sites } = load_config(folder({ "mnd.yaml": "projects:\n  - https://me.github.io/\n  - { at: https://shop.test/, look: own }\n" }), {});
+  assert.deepEqual(sites.map((s) => [s.name, s.look]), [["me", undefined], ["shop", "own"]]);
+  assert.throws(() => load_config(folder({ "mnd.yaml": "projects:\n  - { at: https://shop.test/, look: loud }\n" }), {}), /look/);
 });
