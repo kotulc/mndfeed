@@ -1,4 +1,4 @@
-# What an index answers
+# What the server answers
 
 Everything is JSON over GET, except the ping. A public index lets any site's pages ask. A private one needs a sign-in,
 or the header `Authorization: Bearer <key>`.
@@ -13,21 +13,9 @@ or the header `Authorization: Bearer <key>`.
 | `/api/system?relations=&near=` | Every site's [system cards](#cards) as one system, in the shape of a site's `system.json` |
 | `/api/pages` | Every page, site by site in each site's own order, in the shape of a search's answer |
 | `/api/pages?site=` | One site's folders and pages in the same shape, with the links between them as lines |
-| `/api/model` | The network's sites and pages as an mndflow workspace |
+| `/api/content` | [Everything there is, and how it relates](https://github.com/kotulc/mndhub/blob/main/docs/files.md) |
 | `/feed.json` | The activity as a feed, for any reader. A home site's own `feed.json` comes first |
 | `/health` | `{"ok": true}` while it runs |
-
-## As files [#files]
-
-A network on a host that only serves files, such as GitHub Pages, has no index running. `mnd publish` reads every site once
-and writes the answers at the same addresses, to be served with the home site:
-
-- `/api/search` holds every page with its words, and says `"all": true`. The reader's browser searches it, so what is
-  typed is sent nowhere.
-- One site's pages are at `/api/pages-<name>`, since a file takes no `?site=`.
-- `/api/network`, `/api/activity`, `/api/tags`, `/api/charts`, `/api/system` and `/api/model` are as above, whole.
-- Nothing answers a ping: the files are as new as the last run. Run it on a schedule, and keep `.mnd/published.db` between
-  runs, which is how it knows what is new.
 
 ## Telling the index of a site
 
@@ -41,15 +29,7 @@ The answer says `approved` or `pending` (status 202), or an `error` in plain wor
 
 ## What is read from a site
 
-| File | For |
-|---|---|
-| `mnd.json` | Who the site is, its network, app, system cards and charts |
-| `site-meta.json`, `search-index.json` | Its pages and their words |
-| `pages.json` | How long each page is, for the maps of them |
-| `system.json` | Its system cards, at the address `mnd.json` gives as `system` |
-| `sitemap.xml`, else links from the first page | The pages of a site not made with mndsite, up to 200 |
-
-Sites are read about once an hour, and when they ping.
+The same [files as MndHub reads](https://github.com/kotulc/mndhub/blob/main/docs/files.md), about once an hour, and when a site pings.
 
 ## One system from every site's cards [#cards]
 

@@ -1,20 +1,32 @@
 {
   "name": "mndfeed",
-  "version": "0.1.0",
-  "description": "The index behind a network of sites: search, projects, activity and charts from one small server",
+  "version": "0.2.0",
+  "description": "The live server of a network: search as it is typed, sites that join by themselves, private networks",
   "type": "module",
   "license": "MIT",
-  "repository": { "type": "git", "url": "git+https://github.com/kotulc/mndfeed.git" },
-  "engines": { "node": ">=22.16" },
-  "bin": { "mndfeed": "bin/mndfeed.mjs" },
-  "exports": {
-    ".": "./src/index.mjs",
-    "./cli": "./src/cli.mjs"
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kotulc/mndfeed.git"
   },
-  "files": ["bin", "src", "ui"],
+  "engines": {
+    "node": ">=22.16"
+  },
+  "bin": {
+    "mndfeed": "bin/mndfeed.mjs"
+  },
+  "exports": "./src/index.mjs",
+  "files": [
+    "bin",
+    "src",
+    "ui"
+  ],
   "scripts": {
     "start": "node bin/mndfeed.mjs start",
+    "demo": "node bin/mndfeed.mjs start --dir demo",
+    "hosted": "node bin/hosted.mjs",
     "test": "node --test \"test/*.test.mjs\""
   },
-  "dependencies": { "yaml": "^2.8.1" }
+  "dependencies": {
+    "mndhub": "github:kotulc/mndhub"
+  }
 }

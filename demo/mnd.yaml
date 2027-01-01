@@ -1,0 +1,12 @@
+# The MndSpace suite, answered live on this machine: npm run demo
+title: MndSpace, live
+description: The same sites as mndspace.io, read by a server here
+
+projects:
+  - https://mndspace.io/
+  - https://kotulc.github.io/mndsite/
+  - https://kotulc.github.io/mndflow/
+  - https://kotulc.github.io/mndmap/
+
+feed:
+  join: closed

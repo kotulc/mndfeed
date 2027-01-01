@@ -1,7 +1,7 @@
 # How it is kept safe
 
 **Joining takes no account and no password.** A site is let in only when the site itself names the index. Only its owner
-can publish that, so nobody can add someone else's site. By default you approve each one as well. A site leaves by taking
+can publish that, so nobody can add someone else's site. With `join: approve` you approve each one as well, and by default nobody can ask. A site leaves by taking
 the line out.
 
 **What sites say is never trusted.** It is kept as text of a limited length. A site can only add pages under its own

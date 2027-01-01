@@ -5,27 +5,18 @@
  *    /-/  /-/admin         the network's page, and the owner's
  *    /api/…                what sites ask (docs/api.md)
  */
-import { createReadStream } from "node:fs";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { stat } from "node:fs/promises";
 import { createServer } from "node:http";
-import { extname, join, sep } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answers_of } from "./answers.mjs";
-import { Refused } from "./indexer.mjs";
+import { answers_of, asked_locally, go, host_of, json, local_readers, Refused, send, send_file, TYPES } from "mndhub";
 
 const UI = fileURLToPath(new URL("../ui/", import.meta.url));
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".json": "application/json",
-  ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif", ".avif": "image/avif", ".ico": "image/x-icon", ".mp4": "video/mp4",
-  ".webm": "video/webm", ".pdf": "application/pdf", ".md": "text/markdown; charset=utf-8", ".yaml": "text/yaml; charset=utf-8", ".csv": "text/csv; charset=utf-8", ".woff2": "font/woff2", ".woff": "font/woff",
-  ".txt": "text/plain; charset=utf-8", ".xml": "application/xml", ".wasm": "application/wasm" };
 /** The index's own pages run its own files and nothing else, and no other page may hold them. */
 const OWN = { "content-security-policy": "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' https: data:; form-action 'self'; base-uri 'none'; frame-ancestors 'none'" };
 
 /** How often one address may ask, a minute. */
 const LIMITS = { search: 240, ping: 20, login: 10 };
-
-const LOCAL = ["localhost", "127.0.0.1", "[::1]"];
-const host_of = (address, part = "host") => { try { return new URL(address)[part]; } catch { return undefined; } };
 
 function limiter() {
   let seen = new Map();
@@ -46,10 +37,10 @@ async function body_of(request) {
   throw new Refused("That does not read as JSON");
 }
 
-export function serve({ store, index, config: current, sessions, log = () => {} }) {
+export function serve({ store, index, members, config: current, sessions, log = () => {} }) {
   const limit = limiter();
   const config = () => current();
-  const secure = () => config().url.startsWith("https:");
+  const secure = () => config().address.startsWith("https:");
   const open = () => config().access === "public";
 
   const local = () => config().host === "127.0.0.1";
@@ -58,9 +49,7 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
   const readers = (request) => {
     if (!open()) return {};
     if (!local()) return { "access-control-allow-origin": "*" };
-    const from = request.headers.origin;
-    const mine = from && (LOCAL.includes(host_of(from, "hostname")) || host_of(from) === host_of(config().explorer));
-    return { vary: "origin", ...(mine && { "access-control-allow-origin": from }) };
+    return local_readers(request, config().explorer);
   };
 
   const { answers, explorer } = answers_of(store, config);
@@ -69,48 +58,14 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
   const named = (said) => store.site(String(said.name ?? "")) ?? (() => { throw new Refused("There is no such site", 404); })();
   const listed = (s) => { if (s.source === "config") throw new Refused("This site is in mnd.yaml. Take it out there", 409); return s; };
   const deeds = {
-    add: (said) => { let site; try { site = index.add(String(said.url ?? "")); } catch (error) { throw new Refused(error.message); } void index.refresh(site); },
+    add: (said) => { let site; try { site = members.add(String(said.url ?? "")); } catch (error) { throw new Refused(error.message); } void index.refresh(site); },
     approve: (said) => { const s = named(said); store.set(s.id, { state: "approved" }); void index.refresh(s); },
     block: (said) => store.set(listed(named(said)).id, { state: "blocked" }),
     remove: (said) => store.remove(listed(named(said)).id),
     refresh: (said) => index.refresh(named(said)),
   };
-  const managed = () => ({ title: config().title, url: config().url, join: config().join, access: config().access, explorer: explorer(),
+  const managed = () => ({ title: config().title, url: config().address, join: config().join, access: config().access, explorer: explorer(),
     sites: store.sites().map((s) => ({ name: s.name, title: s.title || s.name, url: s.address, source: s.source, state: s.state, pages: store.counts().get(s.id).pages, read: s.read, error: s.error })) });
-
-  // ── Files ──
-  async function file(request, reply, root, path, headers, missing = true) {
-    const base = await realpath(root);
-    const parts = path.split("/");
-    const hidden = parts.some((p) => p.startsWith(".") && p !== ".well-known") || path.includes("\\");
-    let real = hidden ? null : await realpath(join(base, ...parts)).catch(() => null);
-    if (real && real !== base && !real.startsWith(base + sep)) real = null;
-    let found = real && await stat(real);
-    if (found?.isDirectory()) {
-      if (!path.endsWith("/") && path) return "folder";
-      real = await realpath(join(real, "index.html")).catch(() => null);
-      found = real?.startsWith(base + sep) ? await stat(real) : null;
-    } else if (!found && !hidden && !extname(path) && path) {
-      real = await realpath(join(base, `${path.replace(/\/$/, "")}.html`)).catch(() => null);
-      found = real?.startsWith(base + sep) ? await stat(real) : null;
-    }
-    if (!found?.isFile()) {
-      if (!missing) return "none";
-      const page = await readFile(join(base, "404.html")).catch(() => null);
-      return void send(reply, 404, page ?? "There is no page here", { "content-type": page ? TYPES[".html"] : TYPES[".txt"], ...headers });
-    }
-    const tag = `"${found.size.toString(36)}-${Math.trunc(found.mtimeMs).toString(36)}"`;
-    const about = { etag: tag, "cache-control": path.includes("_next/static/") ? "public, max-age=31536000, immutable" : "no-cache", ...headers };
-    if (request.headers["if-none-match"] === tag) return void send(reply, 304, "", about);
-    reply.writeHead(200, { ...safe, ...about, "content-type": TYPES[extname(real).toLowerCase()] ?? "application/octet-stream", "content-length": found.size });
-    if (request.method === "HEAD") return void reply.end();
-    createReadStream(real).on("error", () => reply.destroy()).pipe(reply);
-  }
-
-  const safe = { "x-content-type-options": "nosniff", "referrer-policy": "strict-origin-when-cross-origin" };
-  const send = (reply, status, body, headers = {}) => { reply.writeHead(status, { ...safe, ...headers }); reply.end(reply.req.method === "HEAD" ? undefined : body); };
-  const json = (reply, status, value, headers) => send(reply, status, JSON.stringify(value), { "content-type": "application/json", "cache-control": "no-store", ...headers });
-  const go = (reply, to) => send(reply, 302, "", { location: to, "cache-control": "no-store" });
 
   async function answer(request, reply) {
     const { method } = request;
@@ -120,7 +75,7 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
     if (path.includes("\0") || path.includes("//")) throw new Refused("There is no page here", 404);
     const reads = method === "GET" || method === "HEAD";
     // A name made to point at this machine is not this index
-    if (local() && ![...LOCAL, new URL(config().url).hostname].includes(host_of(`http://${request.headers.host}`, "hostname"))) throw new Refused("Not at this address", 403);
+    if (local() && !asked_locally(request, host_of(config().address, "hostname"))) throw new Refused("Not at this address", 403);
     // Behind a host's proxy, only the last address is the proxy's word. Searches go by the first, which a
     // reader could make up, since all it would win them is more searches
     const hops = config().proxied ? String(request.headers["x-forwarded-for"] ?? "").split(",").map((h) => h.trim()).filter(Boolean) : [];
@@ -138,7 +93,7 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
       if (method === "OPTIONS") return send(reply, 204, "");
       if (method !== "POST") throw new Refused("Send a POST", 405);
       limit("ping", who);
-      const told_ = await index.ping((await body_of(request)).url);
+      const told_ = await members.ping((await body_of(request)).url);
       return json(reply, told_.state === "pending" ? 202 : 200, told_);
     }
 
@@ -146,7 +101,7 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
       // Only from the index's own pages, or by key: another site's page cannot do anything here
       const from = request.headers.origin;
       if (method !== "POST" || !path.startsWith("/-/api/")) throw new Refused("Not that way", 405);
-      if (!bearer && ![request.headers.host, new URL(config().url).host].includes(host_of(from))) throw new Refused("Not from there", 403);
+      if (!bearer && ![request.headers.host, host_of(config().address)].includes(host_of(from))) throw new Refused("Not from there", 403);
       const said = await body_of(request);
       const deed = path.slice("/-/api/".length);
       if (deed === "login") {
@@ -164,7 +119,7 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
 
     const own = /^\/-\/(login|admin)?$/.exec(path);
     const asset = /^\/-\/([a-z]+\.(?:js|css|svg))$/.exec(path)?.[1];
-    if (asset) return file(request, reply, UI, asset, OWN);
+    if (asset) return send_file(request, reply, UI, asset, OWN);
     if (!open() && !role && path !== "/-/login") {
       if (path.startsWith("/api/") || path.startsWith("/-/api/") || path === "/feed.json") throw new Refused("This network is private. Sign in, or send its key", 401);
       return go(reply, `/-/login?next=${encodeURIComponent(url.pathname + url.search)}`);
@@ -173,7 +128,7 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
     if (path === "/-") return go(reply, "/-/");
     if (own) {
       if (own[1] === "admin" && role !== "admin") return go(reply, "/-/login?next=%2F-%2Fadmin");
-      return file(request, reply, UI, `${own[1] ?? "network"}.html`, OWN);
+      return send_file(request, reply, UI, `${own[1] ?? "network"}.html`, OWN);
     }
 
     if (Object.hasOwn(answers, path)) {
@@ -190,9 +145,9 @@ export function serve({ store, index, config: current, sessions, log = () => {} 
     const home = config().sites.find((s) => s.home && s.dir);
     const headers = open() ? shared : { "cache-control": "private, no-cache" };
     const root = site ? site.dir : home?.dir;
-    if (!root) return path === "/" ? file(request, reply, UI, "network.html", OWN) : send(reply, 404, "There is no page here", { "content-type": TYPES[".txt"] });
+    if (!root) return path === "/" ? send_file(request, reply, UI, "network.html", OWN) : send(reply, 404, "There is no page here", { "content-type": TYPES[".txt"] });
     if (site && path === `/${first}`) return go(reply, `/${encodeURIComponent(first)}/${url.search}`);
-    if (await file(request, reply, root, site ? path.slice(first.length + 2) : path.slice(1), headers) === "folder") go(reply, `${url.pathname}/${url.search}`);
+    if (await send_file(request, reply, root, site ? path.slice(first.length + 2) : path.slice(1), headers) === "folder") go(reply, `${url.pathname}/${url.search}`);
   }
 
   const home_has = async (path) => {
