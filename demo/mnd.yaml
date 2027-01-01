@@ -1,12 +1,11 @@
 # The MndSpace suite, answered live on this machine: npm run demo
+# A project beside this one is built and served from its folder; else its published site is read
 title: MndSpace, live
-description: The same sites as mndspace.io, read by a server here
+description: The suite's sites, read and answered by a server here
+
+home: { at: ../../mndspace, live: https://mndspace.io/, name: mndspace }
 
 projects:
-  - https://mndspace.io/
-  - https://kotulc.github.io/mndsite/
-  - https://kotulc.github.io/mndflow/
-  - https://kotulc.github.io/mndmap/
-
-feed:
-  join: closed
+  - { at: ../../mndflow, live: https://kotulc.github.io/mndflow/ }
+  - { at: ../../mndmap, live: https://kotulc.github.io/mndmap/ }
+  - { at: ../../mndsite, live: https://kotulc.github.io/mndsite/ }

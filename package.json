@@ -22,7 +22,7 @@
   ],
   "scripts": {
     "start": "node bin/mndfeed.mjs start",
-    "demo": "node bin/mndfeed.mjs start --dir demo",
+    "demo": "mnd build --dir demo && node bin/mndfeed.mjs start --dir demo",
     "hosted": "node bin/hosted.mjs",
     "test": "node --test \"test/*.test.mjs\""
   },
