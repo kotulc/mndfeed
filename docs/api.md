@@ -13,7 +13,6 @@ or the header `Authorization: Bearer <key>`.
 | `/api/system?relations=&near=` | Every site's [system cards](#cards) as one system, in the shape of a site's `system.json` |
 | `/api/pages` | Every page, site by site in each site's own order, in the shape of a search's answer |
 | `/api/pages?site=` | One site's folders and pages in the same shape, with the links between them as lines |
-| `/api/content` | [Everything there is, and how it relates](https://github.com/kotulc/mndhub/blob/main/docs/files.md) |
 | `/feed.json` | The activity as a feed, for any reader. A home site's own `feed.json` comes first |
 | `/health` | `{"ok": true}` while it runs |
 
